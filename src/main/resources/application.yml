@@ -1,0 +1,29 @@
+spring:
+  application:
+    name: case-triage-agent
+  datasource:
+    url: jdbc:sqlite:triage.db
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 1   # SQLite allows one writer at a time
+  sql:
+    init:
+      mode: always           # runs schema.sql (CREATE TABLE IF NOT EXISTS)
+
+triage:
+  # baseline = keyword classifier, no API key, works offline. llm = real model below.
+  mode: ${TRIAGE_MODE:baseline}
+  model:
+    # Any OpenAI-compatible endpoint. Default: Groq. Check the provider's model list before a demo.
+    base-url: ${TRIAGE_MODEL_BASE_URL:https://api.groq.com/openai/v1}
+    api-key: ${TRIAGE_MODEL_API_KEY:}
+    name: ${TRIAGE_MODEL_NAME:openai/gpt-oss-120b}
+  min-confidence: 0.6        # below this, escalate without drafting
+  min-retrieval-score: 0.35  # below this, escalate without drafting
+  max-tool-calls: 4          # per case
+  max-tokens: 8000           # per case
+  top-k: 3
+  allowed-actions:           # the only actions that can ever run, and only after human approval
+    - GRANT_SANDBOX_ACCESS
+    - RERUN_INTEGRATION_SYNC
+    - UNLOCK_USER_ACCOUNT

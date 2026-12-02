@@ -1,0 +1,9 @@
+# SIMULATED log lines for the demo and evaluation. Not real data.
+2026-11-28T02:10:04Z ERROR crm-sync account=northwind-foods job=nightly-contacts msg="sync failed: upstream timeout after 30s"
+2026-11-28T02:10:05Z WARN  crm-sync account=northwind-foods job=nightly-contacts msg="0 of 1840 records written"
+2026-11-29T01:00:12Z ERROR crm-sync account=bluepeak-energy job=orders-import msg="sync failed: token expired (401)"
+2026-11-30T09:15:44Z ERROR api-gateway account=quillstone-media msg="429 rate limit exceeded: 15000 requests/day"
+2026-11-30T09:16:01Z ERROR api-gateway account=quillstone-media msg="429 rate limit exceeded: 15000 requests/day"
+2026-12-01T14:02:31Z ERROR reports account=harbourline-logistics report=quarterly-pipeline msg="query timeout after 120s"
+2026-12-01T16:40:09Z ERROR automation account=fernway-health rule=assign-owner msg="required field Region is empty"
+2026-12-01T11:20:00Z ERROR crm-sync account=tidewater-retail job=product-sync msg="field mapping error: unknown column sku_code"
