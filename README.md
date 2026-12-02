@@ -6,20 +6,9 @@ This is a prototype. All cases, runbooks, logs and actions are **simulated**; no
 
 ## How it works
 
-```mermaid
-flowchart LR
-    IN[Case arrives] --> R[Redact secrets<br/>mark text as untrusted]
-    R --> C[1. Classify<br/><i>model</i>]
-    C -->|low confidence| H[Escalate to human<br/>no draft]
-    C --> T[2. Retrieve<br/>kb_search, log_lookup]
-    T -->|weak match| H
-    T --> D[3. Draft + propose_action<br/><i>model</i>, checked by code]
-    D -->|uncited or off allow-list| H
-    D --> A{4. Human approves?}
-    A -->|yes| X[Run action<br/>simulated adapter]
-    A -->|no| REJ[Rejected]
-    C & T & D & A & X -.-> LOG[(audit_log + checkpoints<br/>SQLite)]
-```
+![Architecture: case arrives, redact, classify, retrieve, draft, human approves; low evidence escalates to a person; every step goes to the audit log](docs/architecture.svg)
+
+**In one breath:** the model reads and writes (classify, draft); plain Java decides what happens next; a person approves before anything changes; everything is logged.
 
 - **Control flow is in code, not in the model.** The model only classifies and drafts. `TriageWorkflow` (a plain Java state machine) decides every next step and checks the model's output.
 - **Three tools, all read-only:** `kb_search` (keyword scoring over 9 markdown runbooks), `log_lookup` (only for error and integration cases), `propose_action` (checks the allow-list, never executes).
@@ -67,6 +56,11 @@ The cases include 3 ambiguous ones that should escalate and 2 with injected inst
 - Redaction is pattern-based and will miss some secrets. It lowers risk, it does not remove it.
 - Spring Boot 3.5.16 is the last open-source 3.5 release; open-source support has moved to 4.x.
 - No Slack adapter yet; the REST endpoints are what it would call.
+
+## More detail
+
+- [docs/DESIGN.md](docs/DESIGN.md): the state machine, safeguards, project layout, and why each part was kept or cut from the first prototype.
+- [docs/EVALUATION.md](docs/EVALUATION.md): how the 20 cases are labelled, full results, the misses, and how to run the LLM column.
 
 ## Future work
 
