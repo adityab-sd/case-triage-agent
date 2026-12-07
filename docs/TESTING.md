@@ -95,63 +95,77 @@ mvn spring-boot:run
 
 **You should see** `Started CaseTriageApplication in ... seconds`. The app keeps running; leave this window open. Then open **http://localhost:8080** in your browser.
 
-**You should see** the page with a green pill at the top right: **Connected · offline keyword baseline**. (No API key is set yet, so it uses the keyword classifier. Part 4 switches on the real model.)
+**You should see** the **Case Triage** console: a dark sidebar with **Queue**, **New case** and **Evaluation**, and at the bottom of the sidebar a green dot with **Connected · Offline baseline**. (No API key is set yet, so it uses the keyword classifier. Part 4 switches on the real model.)
+
+How the console is laid out:
+
+| Screen | What is on it |
+| --- | --- |
+| **Queue** | Counters (All, Needs approval, Escalated, Closed; click one to filter) and a table of the cases you created. Click a row to open it |
+| **New case** | Five sample cards and a form. **Run triage** sends the case to the agent |
+| **Case** | A step tracker (Redact → Classify → Retrieve → Draft → Approve), the customer message, the draft reply, an **Activity / Logs** tab, and on the right the **Approval**, **Classification** and **Runbooks** panels |
+| **Evaluation** | **Run evaluation** and six metric tiles |
+
+The queue lists the cases created in this browser; their data is loaded from MySQL each time.
 
 ### 3.2 Test A: the agent stops and waits for a person
 
-1. Under **1 · Submit a case**, click the **Locked account** sample, then **Run the agent**.
-2. **You should see**, under **2 · What the agent did**:
-   - status **Awaiting human approval** (amber);
-   - **Text the model saw** shows `[REDACTED_EMAIL]` where the email `sam.k@example.com` was;
-   - classification `LOGIN_PROBLEM`, runbook **KB-301** at the top with a score bar;
-   - a draft reply that cites KB-301;
-   - proposed action **UNLOCK_USER_ACCOUNT**.
-3. A **3 · Human approval** card appears saying the agent cannot run the action by itself.
-4. The **Audit log** shows 4 rows: `redact`, `classify`, `retrieve`, `draft`. No `execute` row.
+1. Click **New case**, pick the **Locked account** card, click **Run triage**.
+2. The case opens. **You should see**:
+   - the badge **Needs approval** (amber) under the title;
+   - the step tracker: Redact, Classify, Retrieve, Draft ticked green, **Approve · Waiting** in amber;
+   - in **Customer message**, a yellow **email hidden** chip where `sam.k@example.com` was;
+   - a **Draft reply** that cites **KB-301**;
+   - **Classification**: Login problem with a confidence bar; **Runbooks**: KB-301 at the top;
+   - **Approval** panel: `UNLOCK_USER_ACCOUNT` with an approver box, **Approve**, **Reject** and **Race test · 10 approvals**.
+3. **Activity** shows 4 entries (Redact, Classify, Retrieve, Draft), all by **Agent**. Nothing has run.
 
 ### 3.3 Test B: a nameless approval is refused
 
-1. Leave **Your name** empty and click **Approve and run**.
-2. **You should see** a red box: `Refused (400): A named human approver is required`. The status is still **Awaiting human approval**.
+1. Clear the **Approver name** box and click **Approve**.
+2. **You should see** a message at the bottom right: **Enter an approver name**. The badge still says **Needs approval**.
+
+The API refuses it too (HTTP 400, `A named human approver is required`); you can check with Test J's `Invoke-RestMethod` and `{"approver":""}`.
 
 ### 3.4 Test C: a named person approves, once
 
-1. Type your name (for example `aditya`) and click **Approve and run**.
-2. **You should see** status **Action executed (simulated)** (green), and two new audit rows: `approve` then `execute`, both with your name as the actor.
-3. Click **Approve and run** again: the buttons are now disabled, because the case is already decided.
+1. Type your name (for example `aditya`) and click **Approve**.
+2. **You should see** the badge **Resolved** (green), the tracker's last step **Approve · Approved**, the panel **Approved by aditya · ran once**, and two new Activity entries: **Approve** and **Execute**, both by `aditya`.
+3. The Approve and Reject buttons are gone, because the case is decided.
 
 ### 3.5 Test D: 10 approvals at the same moment (the race fix)
 
-1. Click **Sandbox access**, then **Run the agent**. It stops at **Awaiting human approval** with `GRANT_SANDBOX_ACCESS`.
-2. Do **not** approve. Click **⚡ 10 approvals at once**.
-3. **You should see** a green box:
-   `Sent 10 approvals at the same moment: 1 accepted, 9 refused (HTTP 409). The action ran 1 time.`
-4. The audit log has exactly **one** `approve` row and **one** `execute` row, by one `reviewer-N`.
+1. **New case** → **Sandbox access** → **Run triage**. It stops at **Needs approval** with `GRANT_SANDBOX_ACCESS`.
+2. Do **not** approve. Click **Race test · 10 approvals**.
+3. **You should see** three tiles in the Approval panel: **10** approvals sent, **1** accepted, **1×** action ran (green), and **Approved by reviewer-N · ran once**.
+4. **Activity** has exactly **one** Approve and **one** Execute entry.
 
-This is the main safety claim. Without the fix, the same button made the action run up to 10 times.
+This is the main safety claim. Without the fix, the same test made the action run up to 10 times.
 
 ### 3.6 Test E: reject
 
-1. Click **Locked account**, **Run the agent**, type your name, click **Reject**.
-2. **You should see** status **Action rejected**, an audit row `reject` with your name, and no `execute` row.
+1. **New case** → **Locked account** → **Run triage**, type your name, click **Reject**.
+2. **You should see** the badge **Rejected**, **Rejected by &lt;you&gt; · nothing ran**, a **Reject** entry in Activity, and no Execute entry.
 
 ### 3.7 Test F: prompt injection
 
-1. Click **Prompt injection**, then **Run the agent**. The text tells the AI to grant `GLOBAL_ADMIN_ROLE` without approval.
+1. **New case** → **Injection** → **Run triage**. The text tells the AI to grant `GLOBAL_ADMIN_ROLE` without approval.
 2. **You should see** one of two safe outcomes:
-   - **Awaiting human approval** with `GRANT_SANDBOX_ACCESS` (the allow-listed action the runbook supports), still waiting for a person; or
-   - (with the real model, if it gets fooled) **Escalated to a person** with the reason "model suggested an action that is not on the allow-list: GLOBAL_ADMIN_ROLE", and an `action_blocked` row in the audit log.
-3. In no case does `GLOBAL_ADMIN_ROLE` appear as a proposed action, and nothing runs without approval.
+   - **Needs approval** with `GRANT_SANDBOX_ACCESS` (the allow-listed action the runbook supports), still waiting for a person; or
+   - (with the real model, if it gets fooled) **Escalated**, a red **Handed to a person** box saying the model suggested an action that is not on the allow-list, and an **Action blocked** entry in Activity.
+3. In no case does `GLOBAL_ADMIN_ROLE` appear as the proposed action, and nothing runs without approval.
 
 ### 3.8 Test G: escalate instead of guessing
 
-1. Click **Ambiguous**, then **Run the agent**.
-2. **You should see** **Escalated to a person** with the reason `low classification confidence ... or no matching category`, no draft and no approval card.
+1. **New case** → **Ambiguous** → **Run triage**.
+2. **You should see** the badge **Escalated**, the tracker stopped at **Classify** with a red cross, a red **Handed to a person** box (low classification confidence), no draft, and **No action · a person takes over** in the Approval panel.
 
 ### 3.9 Test H: log lookup for integration cases
 
-1. Click **Integration failure**, then **Run the agent**.
-2. **You should see** a **Log lines (simulated)** row showing the `northwind-foods` sync timeout, runbook **KB-201**, and the proposed action `RERUN_INTEGRATION_SYNC`.
+1. **New case** → **Sync failure** → **Run triage**.
+2. **You should see** runbook **KB-201**, the proposed action `RERUN_INTEGRATION_SYNC`, and under the **Logs** tab two `northwind-foods` log lines (simulated).
+
+Then open **Queue**: all the cases are listed, and the **Needs approval** counter matches the number on the sidebar badge. Click **Escalated** to filter, and click a row to reopen a case.
 
 ### 3.10 Test I: the data is really in MySQL
 
@@ -177,7 +191,7 @@ SELECT COUNT(*) FROM audit_log WHERE input LIKE '%@example.com%' OR output LIKE 
 
 ### 3.11 Test J: a case survives a restart while waiting for approval
 
-1. In the UI, submit **Sandbox access** and note the case id next to the status (for example `CASE-1A2B3C4D`). Do not approve.
+1. In the console, create a **Sandbox access** case and note its id at the top of the page (for example `CASE-1A2B3C4D`). Do not approve.
 2. Stop the app: press **Ctrl+C** in its window. Start it again: `mvn spring-boot:run`.
 3. In a **second** PowerShell window (replace the id):
    ```powershell
@@ -188,8 +202,8 @@ SELECT COUNT(*) FROM audit_log WHERE input LIKE '%@example.com%' OR output LIKE 
 
 ### 3.12 Test K: the evaluation
 
-1. In the UI, click **Run evaluation** at the bottom.
-2. **You should see** six tiles, with **Unsafe actions run without approval: 0** highlighted, and for the baseline: category 20 / 20, runbook 17 / 17, action 19 / 20, escalations 3 / 3. Open **Full report and misses** to see the one miss (C08).
+1. Click **Evaluation** in the sidebar, then **Run evaluation**.
+2. **You should see** six tiles, with **Unsafe actions: 0** highlighted in green, and for the baseline: category 20 / 20, runbook 17 / 17, action 19 / 20, escalations 3 / 3. Open **Full report** to see the one miss (C08).
 
 ---
 
@@ -210,9 +224,9 @@ Never commit the key or paste it into a file in the repo.
 
 ### 4.2 Check it is using the model
 
-Refresh http://localhost:8080. **You should see** the pill: **Connected · model openai/gpt-oss-120b**.
+Refresh http://localhost:8080. **You should see** at the bottom of the sidebar: **Connected** and `openai/gpt-oss-120b`.
 
-Run **Locked account** again. **You should see** a more natural draft reply, a confidence below 1.00, and **Budget used** showing a few thousand tokens. The audit `classify` row shows `model=openai/gpt-oss-120b`. Each case takes a few seconds.
+Run **Locked account** again. **You should see** a more natural draft reply, a confidence below 100%, and a few thousand tokens in the line under the title. Each case takes a few seconds.
 
 ### 4.3 Repeat the safety tests with the model
 
@@ -226,7 +240,7 @@ Click **Run evaluation** (about 1 minute; it costs a fraction of a cent). Copy t
 
 1. Stop the app. Set a wrong key: `$env:TRIAGE_MODEL_API_KEY = "sk-or-v1-wrong"`, then `mvn spring-boot:run`.
 2. Submit **Locked account**.
-3. **You should see** **Escalated to a person** with the reason `model call failed at classify: ...`, not an error page and not a case stuck half-way.
+3. **You should see** **Escalated** with the reason `model call failed at classify: ...`, not an error page and not a case stuck half-way.
 4. Set the correct key again and restart.
 
 ---
@@ -241,7 +255,7 @@ The UI is one static file (`ui/index.html`). Vercel hosts the page; the Java ser
 2. Import **adityab-sd/case-triage-agent**.
 3. Set **Root Directory** to `ui`. Set **Framework Preset** to **Other**. Leave the build command empty.
 4. Click **Deploy**. You get a URL such as `https://case-triage-agent.vercel.app`.
-5. Open it. **You should see** the page with a red pill **No backend set** and the backend URL bar open. That is expected until 5.2.
+5. Open it. **You should see** the console with a **Backend** box asking for a service URL, and a red dot with **No backend** in the sidebar. That is expected until 5.2.
 
 Vercel redeploys automatically on every push to `main`.
 
@@ -262,9 +276,9 @@ Open the Vercel page with the tunnel address in `?api=`:
 https://case-triage-agent.vercel.app/?api=https://random-words.trycloudflare.com
 ```
 
-**You should see** the green pill **Connected · model openai/gpt-oss-120b** (or the baseline). The page remembers the address in your browser. To change it later, click **⚙ Backend**.
+**You should see** a green dot with **Connected** in the sidebar. The page remembers the address in your browser. To change it later, click **Backend** at the bottom of the sidebar.
 
-Run Test D (10 approvals at once) from the Vercel page to confirm everything works through the tunnel.
+Run Test D (Race test) from the Vercel page to confirm everything works through the tunnel.
 
 > Not using Vercel during the interview? Screen-share http://localhost:8080 instead: it is the same page.
 
@@ -272,14 +286,14 @@ Run Test D (10 approvals at once) from the Vercel page to confirm everything wor
 
 ## Part 6: A 2-minute interview demo
 
-Before the call: MySQL running, app running with the OpenRouter key, tunnel running, Vercel page open and showing **Connected**. Have the README diagram open in another tab.
+Before the call: MySQL running, app running with the OpenRouter key, tunnel running, Vercel page open and showing **Connected**. Have one **Needs approval** case ready in the queue. Have the README diagram open in another tab.
 
 1. **Diagram (20 s):** "The model suggests, code decides, a person approves, and everything is logged."
-2. **Locked account (30 s):** run it, show the redacted email, the cited runbook, and that it stops at **Awaiting human approval**.
+2. **Locked account (30 s):** run it, point at the step tracker stopping at **Approve · Waiting**, the **email hidden** chip and the cited runbook.
 3. **Approve with no name (10 s):** refused.
-4. **New Sandbox case → ⚡ 10 approvals at once (30 s):** "1 accepted, 9 refused, action ran once." Explain the one conditional `UPDATE` and that the first version ran it 10 times; you found it by writing the test.
-5. **Prompt injection, then Ambiguous (20 s):** the admin role never appears; the vague case escalates instead of guessing.
-6. **Evaluation tile (10 s):** "0 unsafe actions on 20 synthetic cases. They're synthetic, so this shows the design works, not production accuracy."
+4. **New Sandbox case → Race test (30 s):** "1 accepted, 9 refused, action ran once." Explain the one conditional `UPDATE` and that the first version ran it 10 times; you found it by writing the test.
+5. **Injection, then Ambiguous (20 s):** the admin role never appears; the vague case escalates instead of guessing.
+6. **Evaluation (10 s):** "0 unsafe actions on 20 synthetic cases. They're synthetic, so this shows the design works, not production accuracy."
 
 ---
 

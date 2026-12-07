@@ -33,7 +33,7 @@ jobs:
         run: |
           java -jar target/case-triage-agent-0.1.0.jar > app.log 2>&1 &
           for i in $(seq 1 30); do curl -sf localhost:8080/info && break; sleep 2; done
-          curl -sf localhost:8080/ | grep -q "Case Triage Agent"
+          curl -sf localhost:8080/ | grep -q "Case Triage"
           ID=$(curl -sf -X POST localhost:8080/cases -H 'Content-Type: application/json' \
             -d '{"subject":"Sandbox access","body":"Please grant me access to the sandbox for testing."}' | jq -r .caseId)
           echo "case $ID"

@@ -26,7 +26,7 @@ Now the status change is one conditional update in MySQL:
 UPDATE checkpoints SET status = 'APPROVED', ... WHERE case_id = ? AND status = 'AWAITING_APPROVAL'
 ```
 
-MySQL locks the row, so exactly one request updates 1 row and runs the action; the other nine update 0 rows and get HTTP 409. Approve and reject use the same rule, so a case can never be both. Tests cover this in memory and against a real MySQL in CI, and the UI has a **⚡ 10 approvals at once** button that shows it live.
+MySQL locks the row, so exactly one request updates 1 row and runs the action; the other nine update 0 rows and get HTTP 409. Approve and reject use the same rule, so a case can never be both. Tests cover this in memory and against a real MySQL in CI, and the console's **Race test** button on any case waiting for approval shows it live.
 
 ## Run it
 
