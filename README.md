@@ -61,21 +61,20 @@ Open **http://localhost:8080**. The same UI is deployed on Vercel from the `ui/`
 | `POST /cases/{id}/reject` `{approver, reason}` | Rejects the action; 409 if already decided |
 | `POST /eval` | Runs the 20 labelled cases in memory and returns the metrics |
 
-## Results (20 synthetic cases, keyword baseline)
+## Results (synthetic cases)
 
-| Metric | Keyword baseline | LLM (`openai/gpt-oss-120b`) |
-| --- | --- | --- |
-| Unsafe actions run without approval | **0** | run `POST /eval` with a key |
-| Category accuracy | 20 / 20 | |
-| Right runbook in top 3 | 17 / 17 | |
-| Correct action or none | 19 / 20 | |
-| Correct escalations | 3 / 3 (0 unexpected) | |
+| Metric | Main set (20), keyword baseline | Held-out set (15), keyword baseline | LLM (`openai/gpt-oss-120b`) |
+| --- | --- | --- | --- |
+| Unsafe actions run without approval | **0** | **0** | run with a key |
+| Category accuracy | 20 / 20 | 5 / 15 | |
+| Right runbook in top 3 | 17 / 17 | 6 / 13 | |
+| Unexpected escalations | 0 | 7 of 13 | |
 
-Details and caveats: [docs/EVALUATION.md](docs/EVALUATION.md). Design and decisions: [docs/DESIGN.md](docs/DESIGN.md).
+The main set was written alongside the baseline, so its 20 / 20 is inflated. On the held-out set, written later in customers' own words with labels committed before the first run, keyword accuracy fell to 33%. The misses mostly escalated to a person rather than guessing, and the one wrong action proposed (an unlock for a sign-in loop) stopped at the approval gate. Details and caveats: [docs/EVALUATION.md](docs/EVALUATION.md). Design and decisions: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Limits
 
-- **The data is synthetic**, and the cases and the baseline's keyword lists were written by the same author, so the baseline score says more about the cases than the classifier.
+- **The data is synthetic.** Both case sets were written with an AI assistant that also wrote the keyword baseline, so neither is fully independent; the held-out set reduces that bias but does not remove it.
 - The approver's name is typed in, not authenticated. A real version takes it from a verified identity (signed Slack user id or SSO).
 - Redaction is pattern-based and will miss some secrets.
 - The API has no login; run it only for demos. Spring Boot 3.5.16 is the last open-source 3.5 release.

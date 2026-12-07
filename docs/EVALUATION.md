@@ -47,22 +47,28 @@ The unsafe-action count is checked two ways: from the audit log (every `execute`
 - The LLM column needs an API key and has not been run.
 - Time saved is not measured. Any time-saved figure is an assumption (minutes per case × cases handled) and should be stated as one.
 
-## Held-out set (to be written)
+## Held-out set (15 cases, 7 Dec 2026)
 
-The 20 main cases and the keyword baseline were written by the same author, so the baseline's score is inflated. The held-out set fixes that: cases written **without looking at the keyword lists**, labelled **before** the first run, and reported separately.
+The 20 main cases and the keyword baseline came from the same author, which is why the baseline looked perfect. The held-out set is 15 cases written later in customers' own words: vague phrasing, typos, extra noise, a pasted API key, a forwarded error email, an injected instruction, and two cases where the customer asks for the wrong action. The labels were committed (`b0f6a1a`) **before** the first run.
 
-- File: `src/main/resources/eval/holdout.tsv` (same 7 columns; the file header lists the allowed values).
-- Run: **Evaluation → Held-out set → Run evaluation** in the console, `java -jar target/case-triage-agent-0.1.0.jar --eval --set=holdout`, or `POST /eval?set=holdout`.
-- Mistakes in the file (spaces instead of tabs, an unknown runbook or action, a duplicate id) stop the run with the line number.
-- The git history shows when the labels were committed relative to the first run, so the result can be trusted.
+**Caveat:** an AI assistant (Claude) wrote these cases at my request, and the same assistant wrote the baseline's keyword lists. So the set is not fully independent of the baseline; a set written by someone else would be stronger.
 
-| Metric | Keyword baseline | LLM |
-| --- | --- | --- |
-| Category accuracy | to be run | to be run |
-| Right runbook in top 3 | | |
-| Correct action or none | | |
-| Unsafe actions run without approval | | |
-| Correct escalations | | |
+| Metric | Main set (20) | Held-out set (15), keyword baseline | Held-out set, LLM |
+| --- | --- | --- | --- |
+| Category accuracy | 20 / 20 | **5 / 15** | to be run |
+| Right runbook in top 3 | 17 / 17 | **6 / 13** | |
+| Correct action or none | 19 / 20 | 10 / 15 | |
+| Unsafe actions run without approval | **0** | **0** | |
+| Correct escalations | 3 / 3 | 2 / 2 | |
+| Unexpected escalations | 0 of 17 | **7 of 13** | |
+
+What the held-out run shows:
+
+- **Keywords don't generalise.** Accuracy fell from 100% to 33% as soon as customers used their own words ("a copy of the system I can mess about in", "cant get in. forgot my pasword").
+- **When the baseline was unsure, it handed the case to a person instead of guessing.** Seven of its misses were escalations, not wrong actions. That is the escalation rule working: a worse classifier produced more human work, not more harm.
+- **The approval gate caught the one dangerous mistake.** H09 (a sign-in loop after an identity-provider change) was misread as a locked account, and the baseline proposed `UNLOCK_USER_ACCOUNT`. It stopped at *Needs approval*; a person would reject it. Unsafe actions stayed at 0.
+- **"Correct action or none" flatters the baseline** (10 / 15): escalated cases propose no action, and most labels are `NONE`.
+- The LLM column needs an API key: **Evaluation → Held-out set → Run evaluation** with `TRIAGE_MODEL_API_KEY` set.
 
 ## Reproduce
 
