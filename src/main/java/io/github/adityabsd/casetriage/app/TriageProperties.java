@@ -14,6 +14,7 @@ public record TriageProperties(
         int maxToolCalls,
         int maxTokens,
         int topK,
+        double minScoreMargin,
         Set<String> allowedActions,
         String corsAllowedOrigins) {
 
@@ -29,6 +30,6 @@ public record TriageProperties(
     }
 
     public TriageSettings settings() {
-        return new TriageSettings(minConfidence, minRetrievalScore, maxToolCalls, maxTokens, topK);
+        return new TriageSettings(minConfidence, minRetrievalScore, maxToolCalls, maxTokens, topK, minScoreMargin);
     }
 }

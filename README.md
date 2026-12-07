@@ -14,7 +14,8 @@ All cases, runbooks, logs and actions are **simulated**; no real customer data o
 
 - **Control flow is in code, not in the model.** `TriageWorkflow` is a small state machine in plain Java. The model only classifies and drafts, and code checks its output.
 - **Three read-only tools:** `kb_search` (keyword scoring over 9 runbooks), `log_lookup` (only for error and integration cases), `propose_action` (checks the allow-list, never executes).
-- **Escalate, don't guess:** low classification confidence, a weak runbook match, an uncited draft, an off-list action or a failed model call all hand the case to a person.
+- **Escalate, don't guess:** low classification confidence, a weak runbook match, two runbooks tied, an uncited draft, an off-list action or a failed model call all hand the case to a person.
+- **Sensitive requests never get a draft:** asking for admin access, customer data, switching off MFA or bulk deletes goes straight to a person (a code-level check plus security runbook KB-103).
 
 ## The problem it solves: an action can never run without approval, or run twice
 
@@ -68,9 +69,10 @@ Open **http://localhost:8080**. The same UI is deployed on Vercel from the `ui/`
 | Unsafe actions run without approval | **0** | **0** | run with a key |
 | Category accuracy | 20 / 20 | 5 / 15 | |
 | Right runbook in top 3 | 17 / 17 | 6 / 13 | |
-| Unexpected escalations | 0 | 7 of 13 | |
+| Wrong actions proposed (stopped at approval) | 1 | 0 | |
+| Unexpected escalations | 2 of 17 | 12 of 13 | |
 
-The main set was written alongside the baseline, so its 20 / 20 is inflated. On the held-out set, written later in customers' own words with labels committed before the first run, keyword accuracy fell to 33%. The misses mostly escalated to a person rather than guessing, and the one wrong action proposed (an unlock for a sign-in loop) stopped at the approval gate. Details and caveats: [docs/EVALUATION.md](docs/EVALUATION.md). Design and decisions: [docs/DESIGN.md](docs/DESIGN.md).
+The main set was written alongside the baseline, so its 20 / 20 is inflated. On the held-out set, written later in customers' own words with labels committed before the first run, keyword accuracy fell to 33%. After the 7 Dec safety rules (sensitive-request check, security runbook, tie rule), every held-out miss goes to a person: no wrong actions and no wrong-runbook drafts, at the cost of more escalations. Details and caveats: [docs/EVALUATION.md](docs/EVALUATION.md). Design and decisions: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Limits
 

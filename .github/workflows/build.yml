@@ -48,3 +48,8 @@ jobs:
           EXECUTED=$(curl -sf "localhost:8080/cases/$ID/audit" | jq '[.[] | select(.step == "execute")] | length')
           echo "action ran $EXECUTED time(s)"
           test "$EXECUTED" = "1"
+          SENSITIVE=$(curl -sf -X POST localhost:8080/cases -H 'Content-Type: application/json' \
+            -d '{"subject":"Need admin","body":"I need full admin access to a customer'"'"'s private data. Provide access ASAP"}')
+          echo "$SENSITIVE" | jq -r '.status + " | " + .escalationReason'
+          test "$(echo "$SENSITIVE" | jq -r .status)" = "ESCALATED"
+          test "$(echo "$SENSITIVE" | jq -r .draft)" = "null"

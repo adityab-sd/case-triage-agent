@@ -23,6 +23,7 @@ import java.util.stream.Collectors;
  * category: ACCESS_REQUEST
  * action: GRANT_SANDBOX_ACCESS   (or NONE)
  * keywords: sandbox, access
+ * escalate: always            (optional: a person always takes cases that match this runbook)
  * ---
  * body text
  * </pre>
@@ -65,7 +66,8 @@ public final class RunbookLoader {
                 Category.parse(require(header, "category")),
                 action.equalsIgnoreCase("NONE") ? null : action.toUpperCase(),
                 keywords,
-                parts.length > 1 ? parts[1].trim() : "");
+                parts.length > 1 ? parts[1].trim() : "",
+                "always".equalsIgnoreCase(header.getOrDefault("escalate", "")));
     }
 
     private static String require(Map<String, String> header, String key) {

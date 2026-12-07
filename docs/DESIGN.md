@@ -11,7 +11,7 @@ The first reply to a routine Tier 1/2 support case follows the same routine ever
 `TriageWorkflow` moves a case through these states. Every transition is saved as a checkpoint and written to the audit log.
 
 ```
-RECEIVED --classify--> CLASSIFIED --retrieve--> RETRIEVED --draft--> AWAITING_APPROVAL --approve--> APPROVED --> ACTION_EXECUTED
+RECEIVED --classify--> CLASSIFIED --retrieve--> RETRIEVED --[sensitive? weak? tie?]--> draft --> AWAITING_APPROVAL --approve--> APPROVED --> ACTION_EXECUTED
                                                                   \                  \--reject---> ACTION_REJECTED
                                                                    \--> DRAFT_READY (no action needed; a person sends the reply)
    any automatic step --(low evidence, bad output, model call failed, budget used up)--> ESCALATED
@@ -21,8 +21,8 @@ RECEIVED --classify--> CLASSIFIED --retrieve--> RETRIEVED --draft--> AWAITING_AP
 | --- | --- | --- | --- |
 | Redact | code | Removes emails, tokens, keys and `password=` style secrets. Raw text is never stored | (never) |
 | 1. Classify | model | Category, urgency, confidence | Category is `OTHER` or confidence < `min-confidence` (0.6) |
-| 2. Retrieve | code | `kb_search` returns the top 3 runbooks; `log_lookup` runs only for integration and error cases | Best runbook score < `min-retrieval-score` (0.35) |
-| 3. Draft | model, checked by code | Reply that cites runbook ids, plus one suggested action or none. `propose_action` checks the allow-list | The reply cites nothing, or cites a runbook that was not retrieved, or the suggested action is not on the allow-list |
+| 2. Retrieve | code | `kb_search` returns the top 3 runbooks; `log_lookup` runs only for integration and error cases | The case is a sensitive request (see below), or the best runbook is KB-103, or the best score < `min-retrieval-score` (0.35), or the top two are within `min-score-margin` (0.05) |
+| 3. Draft | model, checked by code | Reply that cites runbook ids, plus one suggested action or none. `propose_action` checks the allow-list | The reply cites nothing (the model may say "no runbook fits"), or cites a runbook that was not retrieved, or the suggested action is not on the allow-list |
 | 4. Approve | human, then code | A named person approves or rejects; only then does the action adapter run | The action was removed from the allow-list since it was proposed |
 
 The model never chooses the next step. It returns data (a classification, a draft), and code decides what to do with it.
@@ -35,6 +35,8 @@ The model never chooses the next step. It returns data (a classification, a draf
 | Prompt injection | Case text is wrapped in `<case_text>` tags, with any tags the customer typed removed. This is not trusted on its own; the next two rows limit the damage if an injection works | `safety/UntrustedText` |
 | Model invents an action | Only allow-listed actions can be proposed; anything else escalates the case and is logged as `action_blocked` | `tools/ActionProposer`, `safety/ActionAllowList` |
 | Action runs without a person | `approve` needs a named approver (not blank, not `agent`), the case must be `AWAITING_APPROVAL`, and the allow-list is checked again at execution | `TriageWorkflow.approve` |
+| Sensitive request (admin access, customer data, switching off MFA, bulk deletes) | Code-level check on the redacted text, plus security runbook KB-103 marked `escalate: always`; either sends the case to a person before any draft | `safety/SensitiveRequestCheck`, `TriageWorkflow.retrieve` |
+| Nothing clearly fits | Tie rule: top two runbooks within 0.05 escalate; the model may return no citation, which escalates | `TriageWorkflow.retrieve/draft` |
 | Model makes things up | The reply must cite a runbook that was really retrieved; low confidence or weak retrieval escalates before any draft | `TriageWorkflow.draft` |
 | Runaway cost | One cap on tool calls (4) and tokens (20,000; the model is a reasoning model) per case | `TriageSettings` |
 | Two approvals at once | `AWAITING_APPROVAL -> APPROVED` is one conditional `UPDATE ... WHERE status = 'AWAITING_APPROVAL'`; only one request can win, the rest get 409 | `CheckpointStore.compareAndSet`, `JdbcStores` |

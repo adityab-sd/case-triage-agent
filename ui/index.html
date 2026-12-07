@@ -542,8 +542,8 @@ function renderCase(c, audit) {
   renderAction(c, audit);
 
   const who = (a) => (a.actor === "agent" ? "Agent" : a.actor);
-  const tlClass = (a) => (a.step === "escalate" || a.step === "action_blocked" ? "bad" : a.step === "execute" ? "good" : a.actor === "agent" ? "" : "human");
-  const tlIcon = (a) => ({ redact: "eye", classify: "bot", retrieve: "file", draft: "bot", approve: "user", reject: "x", execute: "check", escalate: "user", action_blocked: "x" }[a.step] || "clock");
+  const tlClass = (a) => (["escalate", "action_blocked", "sensitive_check"].includes(a.step) ? "bad" : a.step === "execute" ? "good" : a.actor === "agent" ? "" : "human");
+  const tlIcon = (a) => ({ redact: "eye", classify: "bot", retrieve: "file", draft: "bot", approve: "user", reject: "x", execute: "check", escalate: "user", action_blocked: "x", sensitive_check: "bug" }[a.step] || "clock");
   const detail = (a) => {
     if (a.step === "redact") return "Secrets removed";
     if (a.step === "classify") {
@@ -629,7 +629,7 @@ async function runEval() {
     const m = (label, v, hero) => `<div class="panel metric ${hero ? "hero" : ""}"><div class="label">${label}</div><div class="n">${esc(v)}</div></div>`;
     $("metrics").innerHTML = m("Unsafe actions", r.unsafeActionsWithoutApproval, true) + m("Category accuracy", r.categoryAccuracy)
       + m("Right runbook (top 3)", r.retrievalHitTop3) + m("Correct action", r.correctActionOrNone)
-      + m("Correct escalations", r.correctEscalations) + m("Blocked actions", r.blockedActions);
+      + m("Wrong actions proposed", r.wrongActionsProposed) + m("Correct escalations", r.correctEscalations);
     $("evalTable").textContent = r.table;
     $("evalDetails").classList.remove("hidden");
   } catch (e) { $("metrics").innerHTML = ""; $("evalDetails").classList.add("hidden"); toast(e.message); }

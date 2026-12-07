@@ -24,6 +24,7 @@ triage:
     name: ${TRIAGE_MODEL_NAME:openai/gpt-oss-120b}
   min-confidence: 0.6        # below this, escalate without drafting
   min-retrieval-score: 0.35  # below this, escalate without drafting
+  min-score-margin: 0.05     # if the top two runbooks are closer than this, nothing clearly fits: escalate
   max-tool-calls: 4          # per case
   max-tokens: 20000          # per case (gpt-oss is a reasoning model, so replies use more tokens)
   top-k: 3

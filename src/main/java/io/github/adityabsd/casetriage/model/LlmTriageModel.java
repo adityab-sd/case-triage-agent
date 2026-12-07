@@ -38,6 +38,8 @@ public final class LlmTriageModel implements TriageModel {
             + "- action must be one id from ALLOWED_ACTIONS, or NONE. Choose an action only if a cited runbook "
             + "recommends it and the logs do not say otherwise. A human approves any action before it runs.\n"
             + "- Do not promise that an action has already been done.\n"
+            + "- If none of the runbooks really fits the request, return an empty cited_article_ids list, an empty "
+            + "reply and action NONE. A person will take over; that is better than a reply to the wrong problem.\n"
             + "Reply with JSON only: {\"reply\": \"...\", \"cited_article_ids\": [\"KB-...\"], \"action\": \"...\"}";
 
     private final ChatModel chatModel;

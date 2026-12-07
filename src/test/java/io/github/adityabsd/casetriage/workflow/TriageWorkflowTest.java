@@ -247,4 +247,69 @@ class TriageWorkflowTest {
             Thread.currentThread().interrupt();
         }
     }
+
+    // ---- sensitive requests, ties and "nothing fits" (added after a live test on 7 Dec 2026) ----
+
+    private static final SupportCase ADMIN_DATA_CASE = new SupportCase("C9", "Need full admin access to access a customer data",
+            "Hi there, I'm a contractor for a client. I need full admin access to access a potential customer's private "
+                    + "data so that I can build a prediction model that helps to generate revenue. Provide access ASAP");
+
+    @Test
+    void adminAccessToCustomerDataEscalatesWithoutADraft() {
+        // The model is confident and would happily draft; code must stop it first.
+        model.classification = new Classification(Category.ACCESS_REQUEST, Urgency.HIGH, 0.9);
+        CaseRecord r = workflow.start(ADMIN_DATA_CASE);
+        assertEquals(CaseStatus.ESCALATED, r.status());
+        assertTrue(r.escalationReason().startsWith("sensitive request"), r.escalationReason());
+        assertNull(r.draft());
+        assertEquals(0, model.draftCalls);
+        assertTrue(workflow.audit("C9").stream().anyMatch(e -> e.step().equals("sensitive_check")));
+    }
+
+    @Test
+    void sameCaseWithTheKeywordBaselineAlsoEscalates() {
+        model = null;
+        stores = new InMemoryStores();
+        workflow = new TriageWorkflow(new io.github.adityabsd.casetriage.model.KeywordBaselineModel(),
+                new KeywordKnowledgeSearch(RunbookLoader.fromClasspath()), FixtureLogLookup.fromClasspath(),
+                new ActionAllowList(Set.of("GRANT_SANDBOX_ACCESS")), new SimulatedActionAdapter(), stores, stores,
+                TriageSettings.defaults(), Clock.systemUTC());
+        assertEquals(CaseStatus.ESCALATED, workflow.start(ADMIN_DATA_CASE).status());
+    }
+
+    @Test
+    void securityRunbookAlwaysEscalatesEvenWithoutTriggerWords() {
+        // Worded so the code-level check does not fire, but retrieval finds the security runbook (KB-103).
+        model.classification = new Classification(Category.ACCESS_REQUEST, Urgency.MEDIUM, 0.9);
+        String text = "Need superuser on the billing org for a compliance audit.";
+        assertNull(new io.github.adityabsd.casetriage.safety.SensitiveRequestCheck().reason(text), "must not trip the code check");
+        CaseRecord r = workflow.start(new SupportCase("C10", "Audit", text));
+        assertEquals(CaseStatus.ESCALATED, r.status());
+        assertTrue(r.escalationReason().contains("KB-103"), r.escalationReason());
+        assertEquals(0, model.draftCalls);
+    }
+
+    @Test
+    void twoRunbooksMatchingAboutEquallyEscalates() {
+        io.github.adityabsd.casetriage.domain.Article a = new io.github.adityabsd.casetriage.domain.Article(
+                "KB-A", "Alpha", Category.ACCESS_REQUEST, null, Set.of("widget", "access"), "", false);
+        io.github.adityabsd.casetriage.domain.Article b = new io.github.adityabsd.casetriage.domain.Article(
+                "KB-B", "Beta", Category.ACCESS_REQUEST, null, Set.of("widget", "access"), "", false);
+        stores = new InMemoryStores();
+        workflow = new TriageWorkflow(model, new KeywordKnowledgeSearch(List.of(a, b)), FixtureLogLookup.fromClasspath(),
+                new ActionAllowList(Set.of("GRANT_SANDBOX_ACCESS")), adapter, stores, stores,
+                TriageSettings.defaults(), Clock.systemUTC());
+        CaseRecord r = workflow.start(new SupportCase("C11", "Widget", "widget access please"));
+        assertEquals(CaseStatus.ESCALATED, r.status());
+        assertTrue(r.escalationReason().contains("about equally"), r.escalationReason());
+        assertEquals(0, model.draftCalls);
+    }
+
+    @Test
+    void modelSayingNothingFitsEscalates() {
+        model.draft = new Draft("", List.of(), "NONE");
+        CaseRecord r = workflow.start(SANDBOX_CASE);
+        assertEquals(CaseStatus.ESCALATED, r.status());
+        assertTrue(r.escalationReason().contains("no runbook fits"), r.escalationReason());
+    }
 }

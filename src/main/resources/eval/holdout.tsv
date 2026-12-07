@@ -7,7 +7,8 @@
 #   id  category  runbook  action  escalate  subject  case text
 #
 # category: ACCESS_REQUEST, INTEGRATION_FAILURE, LOGIN_PROBLEM, ERROR_REPORT, OTHER
-# runbook:  KB-101 sandbox access          KB-102 shared report folder      KB-201 integration sync failed
+# runbook:  KB-101 sandbox access          KB-102 shared report folder      KB-103 admin/customer-data access
+#           KB-201 integration sync failed
 #           KB-202 API rate limit          KB-301 account locked            KB-302 lost MFA device
 #           KB-303 single sign-on error    KB-401 dashboard/report error    KB-402 automation rule error
 #           -  (no runbook fits)

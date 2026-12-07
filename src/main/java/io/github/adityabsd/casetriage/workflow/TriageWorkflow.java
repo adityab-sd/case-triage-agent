@@ -10,6 +10,7 @@ import io.github.adityabsd.casetriage.model.ModelReply;
 import io.github.adityabsd.casetriage.model.TriageModel;
 import io.github.adityabsd.casetriage.safety.ActionAllowList;
 import io.github.adityabsd.casetriage.safety.Redactor;
+import io.github.adityabsd.casetriage.safety.SensitiveRequestCheck;
 import io.github.adityabsd.casetriage.safety.UntrustedText;
 import io.github.adityabsd.casetriage.store.AuditEntry;
 import io.github.adityabsd.casetriage.store.AuditLog;
@@ -26,7 +27,7 @@ import java.util.stream.Collectors;
  * The agent: a small state machine in plain Java.
  *
  * <pre>
- * redact -> CLASSIFY -> RETRIEVE -> DRAFT -> (human) APPROVE + EXECUTE
+ * redact -> CLASSIFY -> RETRIEVE -> [sensitive? weak? tie?] -> DRAFT -> (human) APPROVE + EXECUTE
  * </pre>
  *
  * The model only classifies and drafts. This class decides every transition, checks the model's output,
@@ -46,6 +47,7 @@ public final class TriageWorkflow {
     private final CheckpointStore checkpoints;
     private final TriageSettings settings;
     private final Redactor redactor = new Redactor();
+    private final SensitiveRequestCheck sensitiveCheck = new SensitiveRequestCheck();
     private final Clock clock;
 
     public TriageWorkflow(
@@ -128,9 +130,25 @@ public final class TriageWorkflow {
                 "kb_search=" + describe(hits) + (category.needsLogs() ? " log_lookup=" + logs.size() + " lines" : ""),
                 AGENT);
 
+        // Sensitive requests go to a person before any draft, whatever the model thinks.
+        String sensitive = sensitiveCheck.reason(record.redactedText());
+        if (sensitive == null && !hits.isEmpty() && hits.get(0).article().alwaysEscalate()
+                && hits.get(0).score() >= settings.minRetrievalScore()) {
+            sensitive = "matches " + hits.get(0).article().id() + " (" + hits.get(0).article().title()
+                    + "), which a person always handles";
+        }
+        if (sensitive != null) {
+            save(next, "sensitive_check", "case text and best runbook", sensitive, AGENT);
+            return escalate(next, "sensitive request: " + sensitive);
+        }
         if (next.bestScore() < settings.minRetrievalScore()) {
             return escalate(next, "no runbook matched well enough (best score " + round(next.bestScore())
                     + " < " + settings.minRetrievalScore() + ")");
+        }
+        if (hits.size() >= 2 && hits.get(0).score() - hits.get(1).score() < settings.minScoreMargin()) {
+            return escalate(next, "two runbooks matched about equally (" + hits.get(0).article().id() + " "
+                    + round(hits.get(0).score()) + ", " + hits.get(1).article().id() + " "
+                    + round(hits.get(1).score()) + "), so nothing clearly fits");
         }
         return next;
     }
@@ -154,7 +172,9 @@ public final class TriageWorkflow {
         if (draft.citedArticleIds().isEmpty() || !retrievedIds.containsAll(draft.citedArticleIds())) {
             CaseRecord ungrounded = record.drafted(draft, null, reply.tokensUsed(), 0);
             save(ungrounded, "draft", "retrieved=" + retrievedIds, "cited=" + draft.citedArticleIds(), AGENT);
-            return escalate(ungrounded, "draft does not cite a retrieved runbook");
+            return escalate(ungrounded, draft.citedArticleIds().isEmpty()
+                    ? "the model says no runbook fits this case"
+                    : "draft cites a runbook that was not retrieved: " + draft.citedArticleIds());
         }
 
         ActionProposer.Outcome outcome = actionProposer.propose(draft.suggestedActionId(),
