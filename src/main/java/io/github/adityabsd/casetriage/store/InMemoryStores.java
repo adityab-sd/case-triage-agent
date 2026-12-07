@@ -1,6 +1,7 @@
 package io.github.adityabsd.casetriage.store;
 
 import io.github.adityabsd.casetriage.workflow.CaseRecord;
+import io.github.adityabsd.casetriage.workflow.CaseStatus;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,5 +36,18 @@ public final class InMemoryStores implements AuditLog, CheckpointStore {
     @Override
     public Optional<CaseRecord> find(String caseId) {
         return Optional.ofNullable(checkpoints.get(caseId));
+    }
+
+    @Override
+    public boolean compareAndSet(String caseId, CaseStatus expected, CaseRecord next) {
+        boolean[] changed = {false};
+        checkpoints.computeIfPresent(caseId, (id, current) -> { // atomic per key in ConcurrentHashMap
+            if (current.status() != expected) {
+                return current;
+            }
+            changed[0] = true;
+            return next;
+        });
+        return changed[0];
     }
 }

@@ -18,9 +18,18 @@ import io.github.adityabsd.casetriage.store.InMemoryStores;
 import io.github.adityabsd.casetriage.tools.FixtureLogLookup;
 import io.github.adityabsd.casetriage.tools.KeywordKnowledgeSearch;
 import io.github.adityabsd.casetriage.tools.RunbookLoader;
+import io.github.adityabsd.casetriage.action.ActionAdapter;
+import io.github.adityabsd.casetriage.domain.ProposedAction;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -162,5 +171,80 @@ class TriageWorkflowTest {
         CaseRecord saved = stores.find("C1").orElseThrow();
         assertEquals(CaseStatus.AWAITING_APPROVAL, saved.status());
         assertFalse(saved.articles().isEmpty());
+    }
+
+    @Test
+    void tenApprovalsAtOnceRunTheActionExactlyOnce() throws Exception {
+        // A slow adapter widens the race window, like a real downstream call would.
+        AtomicInteger runs = new AtomicInteger();
+        ActionAdapter slow = (caseId, action, approver) -> {
+            runs.incrementAndGet();
+            sleep(50);
+            return "done";
+        };
+        stores = new InMemoryStores();
+        workflow = new TriageWorkflow(model, new KeywordKnowledgeSearch(RunbookLoader.fromClasspath()),
+                FixtureLogLookup.fromClasspath(), new ActionAllowList(Set.of("GRANT_SANDBOX_ACCESS")),
+                slow, stores, stores, TriageSettings.defaults(), Clock.systemUTC());
+        workflow.start(SANDBOX_CASE);
+
+        int threads = 10;
+        CountDownLatch go = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        List<Future<Boolean>> results = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            String approver = "approver-" + i;
+            results.add(pool.submit(() -> {
+                go.await();
+                try {
+                    workflow.approve("C1", approver);
+                    return true;
+                } catch (IllegalStateException refused) {
+                    return false;
+                }
+            }));
+        }
+        go.countDown();
+        int succeeded = 0;
+        for (Future<Boolean> r : results) {
+            succeeded += r.get(5, TimeUnit.SECONDS) ? 1 : 0;
+        }
+        pool.shutdownNow();
+
+        assertEquals(1, succeeded, "exactly one approval wins");
+        assertEquals(1, runs.get(), "the action runs exactly once");
+        assertEquals(1L, workflow.audit("C1").stream().filter(e -> e.step().equals("approve")).count());
+    }
+
+    @Test
+    void approveAndRejectAtOnceCannotBothWin() {
+        workflow.start(SANDBOX_CASE);
+        workflow.reject("C1", "aditya", "not needed");
+        assertThrows(IllegalStateException.class, () -> workflow.approve("C1", "someone-else"));
+        assertEquals(0, adapter.executions());
+    }
+
+    @Test
+    void modelFailureEscalatesInsteadOfLeavingTheCaseStuck() {
+        FakeTriageModel broken = new FakeTriageModel(null, null) {
+            @Override
+            public io.github.adityabsd.casetriage.model.ModelReply<Classification> classify(String text) {
+                throw new RuntimeException("timeout");
+            }
+        };
+        model = broken;
+        build(TriageSettings.defaults());
+        CaseRecord r = workflow.start(SANDBOX_CASE);
+        assertEquals(CaseStatus.ESCALATED, r.status());
+        assertTrue(r.escalationReason().contains("model call failed"));
+        assertEquals(CaseStatus.ESCALATED, stores.find("C1").orElseThrow().status());
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }

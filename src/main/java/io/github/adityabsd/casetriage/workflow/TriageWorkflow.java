@@ -96,7 +96,12 @@ public final class TriageWorkflow {
         if (record.tokensUsed() >= settings.maxTokens()) {
             return escalate(record, "token budget used up before classify");
         }
-        ModelReply<Classification> reply = model.classify(UntrustedText.wrap(record.redactedText()));
+        ModelReply<Classification> reply;
+        try {
+            reply = model.classify(UntrustedText.wrap(record.redactedText()));
+        } catch (RuntimeException e) {
+            return escalate(record, "model call failed at classify: " + e.getClass().getSimpleName());
+        }
         Classification c = reply.value();
         CaseRecord next = record.classified(c, reply.tokensUsed());
         save(next, "classify", "model=" + model.name(), c.toString(), AGENT);
@@ -136,8 +141,13 @@ public final class TriageWorkflow {
         if (record.tokensUsed() >= settings.maxTokens() || record.toolCalls() + 1 > settings.maxToolCalls()) {
             return escalate(record, "budget used up before draft");
         }
-        ModelReply<Draft> reply = model.draft(UntrustedText.wrap(record.redactedText()), record.classification(),
-                record.articles(), record.logLines(), allowList.actions());
+        ModelReply<Draft> reply;
+        try {
+            reply = model.draft(UntrustedText.wrap(record.redactedText()), record.classification(),
+                    record.articles(), record.logLines(), allowList.actions());
+        } catch (RuntimeException e) {
+            return escalate(record, "model call failed at draft: " + e.getClass().getSimpleName());
+        }
         Draft draft = reply.value();
 
         Set<String> retrievedIds = record.articles().stream().map(h -> h.article().id()).collect(Collectors.toSet());
@@ -164,27 +174,44 @@ public final class TriageWorkflow {
 
     // ---- Step 4: approve and execute (human, then code) ----
 
+    /**
+     * Runs the proposed action for a named human. The status change AWAITING_APPROVAL -> APPROVED is one atomic
+     * compare-and-set in the store, so if two approvals arrive at once, exactly one wins and the other is refused.
+     */
     public CaseRecord approve(String caseId, String approverId) {
-        CaseRecord record = awaitingApproval(caseId);
         String approver = requireApprover(approverId);
+        CaseRecord record = awaitingApproval(caseId);
+        CaseRecord claimed = record.withStatus(CaseStatus.APPROVED);
+        if (!checkpoints.compareAndSet(caseId, CaseStatus.AWAITING_APPROVAL, claimed)) {
+            throw new IllegalStateException("Case " + caseId + " was already approved or rejected by someone else");
+        }
+        audit(caseId, "approve", record.proposedAction().toString(), "approved", approver);
+
         // Check again at execution time: defence in depth if the allow-list changed or a checkpoint was edited.
         if (!allowList.isAllowed(record.proposedAction().actionId())) {
-            save(record, "action_blocked", record.proposedAction().actionId(), "not on allow-list at execution", approver);
-            return escalate(record, "action no longer on the allow-list");
+            audit(caseId, "action_blocked", record.proposedAction().actionId(), "not on allow-list at execution", approver);
+            return escalate(claimed, "action no longer on the allow-list");
         }
-        auditLog.append(new AuditEntry(caseId, "approve", record.proposedAction().toString(), "approved",
-                approver, clock.instant()));
-        String result = actionAdapter.execute(caseId, record.proposedAction(), approver);
-        CaseRecord done = record.withStatus(CaseStatus.ACTION_EXECUTED);
+        String result;
+        try {
+            result = actionAdapter.execute(caseId, record.proposedAction(), approver);
+        } catch (RuntimeException e) {
+            return escalate(claimed, "action failed: " + e.getMessage());
+        }
+        CaseRecord done = claimed.withStatus(CaseStatus.ACTION_EXECUTED);
         save(done, "execute", record.proposedAction().actionId(), result, approver);
         return done;
     }
 
+    /** Rejects the proposed action. Uses the same atomic status change, so a case cannot be both approved and rejected. */
     public CaseRecord reject(String caseId, String approverId, String reason) {
-        CaseRecord record = awaitingApproval(caseId);
         String approver = requireApprover(approverId);
+        CaseRecord record = awaitingApproval(caseId);
         CaseRecord done = record.withStatus(CaseStatus.ACTION_REJECTED);
-        save(done, "reject", record.proposedAction().toString(), reason == null ? "" : reason, approver);
+        if (!checkpoints.compareAndSet(caseId, CaseStatus.AWAITING_APPROVAL, done)) {
+            throw new IllegalStateException("Case " + caseId + " was already approved or rejected by someone else");
+        }
+        audit(caseId, "reject", record.proposedAction().toString(), reason == null ? "" : reason, approver);
         return done;
     }
 
@@ -222,7 +249,11 @@ public final class TriageWorkflow {
 
     private void save(CaseRecord record, String step, String input, String output, String actor) {
         checkpoints.save(record);
-        auditLog.append(new AuditEntry(record.caseId(), step, input, output, actor, clock.instant()));
+        audit(record.caseId(), step, input, output, actor);
+    }
+
+    private void audit(String caseId, String step, String input, String output, String actor) {
+        auditLog.append(new AuditEntry(caseId, step, input, output, actor, clock.instant()));
     }
 
     private static String describe(List<ArticleHit> hits) {

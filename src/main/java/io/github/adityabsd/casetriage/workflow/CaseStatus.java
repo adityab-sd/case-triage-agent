@@ -11,6 +11,8 @@ public enum CaseStatus {
     DRAFT_READY,
     /** Not enough evidence or something looked wrong; a human takes over with what the agent found. */
     ESCALATED,
+    /** A human approved; the action is running. Only one request can move a case into this state. */
+    APPROVED,
     ACTION_EXECUTED,
     ACTION_REJECTED;
 

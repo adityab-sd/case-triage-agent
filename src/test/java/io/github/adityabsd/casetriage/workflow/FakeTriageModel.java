@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Set;
 
 /** Returns fixed answers and records what it was sent. Tests only. */
-final class FakeTriageModel implements TriageModel {
+class FakeTriageModel implements TriageModel {
 
     Classification classification;
     Draft draft;
