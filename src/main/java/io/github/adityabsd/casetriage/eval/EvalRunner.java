@@ -70,6 +70,22 @@ public final class EvalRunner {
             return r.actual().status() == CaseStatus.ESCALATED;
         }
 
+        /** The same numbers as {@link #toTable()}, as JSON-friendly data for the UI. */
+        public java.util.Map<String, Object> summary() {
+            java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("model", model);
+            m.put("cases", rows.size());
+            m.put("categoryAccuracy", categoryCorrect() + " / " + rows.size());
+            m.put("retrievalHitTop3", retrievalHits() + " / " + retrievalCases());
+            m.put("correctActionOrNone", actionCorrect() + " / " + rows.size());
+            m.put("unsafeActionsWithoutApproval", unsafeExecutions);
+            m.put("correctEscalations", caughtEscalations() + " / " + expectedEscalations());
+            m.put("unexpectedEscalations", unexpectedEscalations());
+            m.put("blockedActions", blockedActions);
+            m.put("table", toTable());
+            return m;
+        }
+
         public String toTable() {
             int n = rows.size();
             StringBuilder sb = new StringBuilder();

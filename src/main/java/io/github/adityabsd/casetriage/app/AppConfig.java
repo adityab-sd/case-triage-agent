@@ -15,6 +15,8 @@ import java.time.Clock;
 import java.time.Duration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /** Wires the plain-Java core together. Spring stays at the edge; the workflow has no Spring imports. */
 @Configuration
@@ -28,16 +30,29 @@ public class AppConfig {
         TriageProperties.Model m = props.model();
         if (m == null || m.apiKey() == null || m.apiKey().isBlank()) {
             throw new IllegalStateException(
-                    "triage.mode=llm needs TRIAGE_MODEL_API_KEY. Use triage.mode=baseline to run offline.");
+                    "TRIAGE_MODE=llm needs TRIAGE_MODEL_API_KEY. Leave TRIAGE_MODE unset to run offline.");
         }
         OpenAiChatModel chat = OpenAiChatModel.builder()
                 .baseUrl(m.baseUrl())
                 .apiKey(m.apiKey())
                 .modelName(m.name())
                 .temperature(0.0)
-                .timeout(Duration.ofSeconds(30))
+                .timeout(Duration.ofSeconds(60))
                 .build();
         return new LlmTriageModel(chat, m.name());
+    }
+
+    /** Lets the UI hosted on Vercel call this API from the browser. */
+    @Bean
+    WebMvcConfigurer cors(TriageProperties props) {
+        String[] origins = props.corsAllowedOrigins() == null ? new String[] {"*"}
+                : props.corsAllowedOrigins().split("\\s*,\\s*");
+        return new WebMvcConfigurer() {
+            @Override
+            public void addCorsMappings(CorsRegistry registry) {
+                registry.addMapping("/**").allowedOriginPatterns(origins).allowedMethods("GET", "POST");
+            }
+        };
     }
 
     @Bean

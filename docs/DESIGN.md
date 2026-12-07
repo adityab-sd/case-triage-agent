@@ -11,10 +11,10 @@ The first reply to a routine Tier 1/2 support case follows the same routine ever
 `TriageWorkflow` moves a case through these states. Every transition is saved as a checkpoint and written to the audit log.
 
 ```
-RECEIVED --classify--> CLASSIFIED --retrieve--> RETRIEVED --draft--> AWAITING_APPROVAL --approve--> ACTION_EXECUTED
+RECEIVED --classify--> CLASSIFIED --retrieve--> RETRIEVED --draft--> AWAITING_APPROVAL --approve--> APPROVED --> ACTION_EXECUTED
                                                                   \                  \--reject---> ACTION_REJECTED
                                                                    \--> DRAFT_READY (no action needed; a person sends the reply)
-   any automatic step --(low evidence, bad output, budget used up)--> ESCALATED
+   any automatic step --(low evidence, bad output, model call failed, budget used up)--> ESCALATED
 ```
 
 | Step | Who | What it does | Moves to ESCALATED when |
@@ -36,7 +36,9 @@ The model never chooses the next step. It returns data (a classification, a draf
 | Model invents an action | Only allow-listed actions can be proposed; anything else escalates the case and is logged as `action_blocked` | `tools/ActionProposer`, `safety/ActionAllowList` |
 | Action runs without a person | `approve` needs a named approver (not blank, not `agent`), the case must be `AWAITING_APPROVAL`, and the allow-list is checked again at execution | `TriageWorkflow.approve` |
 | Model makes things up | The reply must cite a runbook that was really retrieved; low confidence or weak retrieval escalates before any draft | `TriageWorkflow.draft` |
-| Runaway cost | One cap on tool calls (4) and tokens (8,000) per case | `TriageSettings` |
+| Runaway cost | One cap on tool calls (4) and tokens (20,000; the model is a reasoning model) per case | `TriageSettings` |
+| Two approvals at once | `AWAITING_APPROVAL -> APPROVED` is one conditional `UPDATE ... WHERE status = 'AWAITING_APPROVAL'`; only one request can win, the rest get 409 | `CheckpointStore.compareAndSet`, `JdbcStores` |
+| Model timeout or error | Caught; the case escalates instead of being left half-done | `TriageWorkflow.classify/draft` |
 | No record of who did what | Append-only `audit_log`: step, redacted input, output, actor, time | `store/AuditLog`, `app/JdbcStores` |
 
 Each row has a JUnit test in `TriageWorkflowTest` or the `safety` and `tools` tests.
@@ -55,7 +57,7 @@ Allow-listed actions (all simulated): `GRANT_SANDBOX_ACCESS`, `RERUN_INTEGRATION
 
 `TriageModel` has three implementations:
 
-- `LlmTriageModel`: the real model through LangChain4j's OpenAI-compatible client (default Groq `openai/gpt-oss-120b`; configurable). It asks for JSON. If the reply cannot be parsed, it returns an answer that makes the workflow escalate, never a guess.
+- `LlmTriageModel`: the real model through LangChain4j's OpenAI-compatible client (default OpenRouter, `openai/gpt-oss-120b`; configurable). It asks for JSON. If the reply cannot be parsed, it returns an answer that makes the workflow escalate, never a guess.
 - `KeywordBaselineModel`: no model. It is the evaluation baseline and the offline mode, so the demo runs without an API key.
 - `FakeTriageModel` (tests only): returns fixed answers so safety paths can be tested exactly.
 
@@ -71,7 +73,9 @@ src/main/java/io/github/adityabsd/casetriage/
   action/     ActionAdapter + SimulatedActionAdapter
   store/      AuditLog, CheckpointStore + in-memory versions
   eval/       EvalRunner (metrics table), Demo
-  app/        Spring Boot edge: config, REST controller, SQLite stores, CLI
+  app/        Spring Boot edge: config, REST controller, MySQL stores, CORS, CLI
+ui/
+  index.html  the whole web UI (no build step); served by the app and deployed to Vercel
 src/main/resources/
   runbooks/   9 markdown runbooks (written for this prototype)
   fixtures/   simulated log lines
@@ -106,6 +110,14 @@ This replaces [incident-response-postmortem-agent](https://github.com/adityab-sd
 | REST endpoints before Slack | Approval needs an entry point; Slack would call the same service | The approver id is not authenticated yet |
 | JSON parsed from the model's text | Works with any OpenAI-compatible provider | No schema enforcement; bad JSON escalates |
 | Spring Boot 3.5.16 | Matches the agreed Spring Boot 3 stack | Last open-source 3.5 release; open-source support is now on 4.x |
+
+## The approval race, and the fix
+
+The first version approved a case by reading its status and then writing the new one. Between the read and the write, another approval could read the same `AWAITING_APPROVAL` status, so both ran the action. A test that sends 10 approvals at the same moment (with a slow action adapter to widen the gap) saw the action run 10 times.
+
+The fix moves the decision into the database. `compareAndSet` runs one `UPDATE ... WHERE case_id = ? AND status = 'AWAITING_APPROVAL'`. InnoDB locks the row for the first update; the others wait, then re-check the `WHERE` against the new status and match 0 rows. Only the request that changed 1 row records the approval and runs the action. Reject uses the same step, so approve and reject cannot both win. The in-memory store used in unit tests does the same with `ConcurrentHashMap.computeIfPresent`.
+
+Tests: `TriageWorkflowTest.tenApprovalsAtOnceRunTheActionExactlyOnce` (in memory; fails on the old code) and `ApplicationSmokeTest.tenSimultaneousApprovalsInMySqlRunTheActionOnce` (real MySQL in CI).
 
 ## Integration plan (not built)
 

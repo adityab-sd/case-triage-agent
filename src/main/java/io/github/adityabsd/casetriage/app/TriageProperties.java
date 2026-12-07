@@ -14,13 +14,18 @@ public record TriageProperties(
         int maxToolCalls,
         int maxTokens,
         int topK,
-        Set<String> allowedActions) {
+        Set<String> allowedActions,
+        String corsAllowedOrigins) {
 
-    /** One model setting. mode=baseline needs no key; mode=llm uses this. */
+    /** One model setting, used when useLlm() is true. */
     public record Model(String baseUrl, String apiKey, String name) {}
 
+    /** "llm" forces the model; "auto" (default) uses it only when an API key is set. */
     public boolean useLlm() {
-        return "llm".equalsIgnoreCase(mode);
+        if ("llm".equalsIgnoreCase(mode)) {
+            return true;
+        }
+        return "auto".equalsIgnoreCase(mode) && model != null && model.apiKey() != null && !model.apiKey().isBlank();
     }
 
     public TriageSettings settings() {

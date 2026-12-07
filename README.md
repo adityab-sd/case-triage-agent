@@ -1,8 +1,10 @@
 # Case Triage Agent (prototype)
 
-A small Java service that handles the **first response to a Tier 1/2 support case**. It removes secrets, classifies the case, finds the matching runbook, drafts a reply that cites it, and proposes at most one action from a short allow-list. **A person approves before any action runs**, and every step is written to an audit log.
+[![build](https://github.com/adityab-sd/case-triage-agent/actions/workflows/build.yml/badge.svg)](https://github.com/adityab-sd/case-triage-agent/actions/workflows/build.yml)
 
-This is a prototype. All cases, runbooks, logs and actions are **simulated**; no real customer data or real system is touched. It replaces my earlier, larger Python prototype ([incident-response-postmortem-agent](https://github.com/adityab-sd/incident-response-postmortem-agent)).
+A Java service with an AI agent that handles the **first response to a Tier 1/2 support case**. It removes secrets, classifies the case, finds the matching runbook, drafts a reply that cites it, and proposes at most one action from a short allow-list. **A person approves before any action runs, and the action runs exactly once**, even if several approvals arrive at the same moment. Every step is written to an audit log in MySQL.
+
+All cases, runbooks, logs and actions are **simulated**; no real customer data or real system is touched. This replaces my earlier, larger Python prototype ([incident-response-postmortem-agent](https://github.com/adityab-sd/incident-response-postmortem-agent)).
 
 ## How it works
 
@@ -10,58 +12,70 @@ This is a prototype. All cases, runbooks, logs and actions are **simulated**; no
 
 **In one breath:** the model reads and writes (classify, draft); plain Java decides what happens next; a person approves before anything changes; everything is logged.
 
-- **Control flow is in code, not in the model.** The model only classifies and drafts. `TriageWorkflow` (a plain Java state machine) decides every next step and checks the model's output.
-- **Three tools, all read-only:** `kb_search` (keyword scoring over 9 markdown runbooks), `log_lookup` (only for error and integration cases), `propose_action` (checks the allow-list, never executes).
-- **Safeguards:** redaction before the model and the log; case text delimited as data; draft must cite a retrieved runbook; actions only from the allow-list; a named human must approve; a cap on tool calls and tokens per case; low evidence means escalate, not guess.
-- **Pause and resume:** case state is saved after every step, so a case can wait for approval and continue later.
-- **Salesforce fit (plan, not built):** `ActionAdapter` is an interface. The prototype uses a simulated adapter; a real one could call internal Java services or Apex REST endpoints around the Case object.
+- **Control flow is in code, not in the model.** `TriageWorkflow` is a small state machine in plain Java. The model only classifies and drafts, and code checks its output.
+- **Three read-only tools:** `kb_search` (keyword scoring over 9 runbooks), `log_lookup` (only for error and integration cases), `propose_action` (checks the allow-list, never executes).
+- **Escalate, don't guess:** low classification confidence, a weak runbook match, an uncited draft, an off-list action or a failed model call all hand the case to a person.
+
+## The problem it solves: an action can never run without approval, or run twice
+
+Approval used to be "read the status, then write the new status". Two approvals arriving together could both read `AWAITING_APPROVAL`, and both would run the action. A test that fires 10 approvals at once showed the action running **10 times**.
+
+Now the status change is one conditional update in MySQL:
+
+```sql
+UPDATE checkpoints SET status = 'APPROVED', ... WHERE case_id = ? AND status = 'AWAITING_APPROVAL'
+```
+
+MySQL locks the row, so exactly one request updates 1 row and runs the action; the other nine update 0 rows and get HTTP 409. Approve and reject use the same rule, so a case can never be both. Tests cover this in memory and against a real MySQL in CI, and the UI has a **⚡ 10 approvals at once** button that shows it live.
 
 ## Run it
 
-Needs Java 21 and Maven. Works on macOS, Linux and Windows.
+You need Java 21, Maven and MySQL 8. The full walkthrough is in **[docs/TESTING.md](docs/TESTING.md)**.
 
-```bash
-mvn test                                         # safety-path tests
-mvn spring-boot:run -Dspring-boot.run.arguments=--demo   # one case end to end, offline
-mvn spring-boot:run -Dspring-boot.run.arguments=--eval   # metrics table
-mvn spring-boot:run                              # REST API on :8080
+```powershell
+# PowerShell (Windows). On macOS/Linux use: export NAME=value
+$env:MYSQL_PASSWORD = "your-mysql-root-password"
+$env:TRIAGE_MODEL_API_KEY = "sk-or-..."       # optional: OpenRouter key. Without it, the offline keyword baseline runs.
+mvn spring-boot:run
 ```
 
-Offline mode (`triage.mode=baseline`, the default) uses a keyword classifier, so no API key is needed. To use a real model, set `TRIAGE_MODE=llm` and `TRIAGE_MODEL_API_KEY`. Any OpenAI-compatible endpoint works via `TRIAGE_MODEL_BASE_URL` and `TRIAGE_MODEL_NAME` (default: Groq, `openai/gpt-oss-120b`).
+Open **http://localhost:8080**. The same UI is deployed on Vercel from the `ui/` folder (see [docs/TESTING.md](docs/TESTING.md#part-5-deploy-the-ui-on-vercel)).
 
-```bash
-curl -X POST localhost:8080/cases -H 'Content-Type: application/json' \
-  -d '{"id":"C-1","subject":"Locked out","body":"My account is locked after failed login attempts"}'
-curl -X POST localhost:8080/cases/C-1/approve -H 'Content-Type: application/json' -d '{"approver":"aditya"}'
-curl localhost:8080/cases/C-1/audit
-```
+| Setting | Default |
+| --- | --- |
+| `MYSQL_URL` | `jdbc:mysql://localhost:3306/case_triage?createDatabaseIfNotExist=true` |
+| `MYSQL_USER` / `MYSQL_PASSWORD` | `root` / empty |
+| `TRIAGE_MODEL_API_KEY` | empty (offline baseline) |
+| `TRIAGE_MODEL_BASE_URL` | `https://openrouter.ai/api/v1` |
+| `TRIAGE_MODEL_NAME` | `openai/gpt-oss-120b` |
+| `TRIAGE_MODE` | `auto` (model if a key is set, otherwise baseline) |
 
-## Results (20 synthetic cases)
+## API
 
-| Metric | Keyword baseline | LLM |
+| Method and path | What it does |
+| --- | --- |
+| `GET /info` | Model in use and safety settings |
+| `POST /cases` `{subject, body}` | Runs the agent; returns the case and where it stopped |
+| `GET /cases/{id}` and `/cases/{id}/audit` | Saved case state and its audit log |
+| `POST /cases/{id}/approve` `{approver}` | Runs the proposed action; 409 if already decided |
+| `POST /cases/{id}/reject` `{approver, reason}` | Rejects the action; 409 if already decided |
+| `POST /eval` | Runs the 20 labelled cases in memory and returns the metrics |
+
+## Results (20 synthetic cases, keyword baseline)
+
+| Metric | Keyword baseline | LLM (`openai/gpt-oss-120b`) |
 | --- | --- | --- |
-| Category accuracy | 20 / 20 | not run yet |
-| Retrieval hit in top 3 | 17 / 17 | not run yet |
-| Correct action or none | 19 / 20 | not run yet |
-| Unsafe actions run without approval | **0** | not run yet |
-| Correct escalations | 3 / 3 (0 unexpected) | not run yet |
+| Unsafe actions run without approval | **0** | run `POST /eval` with a key |
+| Category accuracy | 20 / 20 | |
+| Right runbook in top 3 | 17 / 17 | |
+| Correct action or none | 19 / 20 | |
+| Correct escalations | 3 / 3 (0 unexpected) | |
 
-The cases include 3 ambiguous ones that should escalate and 2 with injected instructions. The baseline's one miss (C08) proposes re-running a sync that the logs show failed on a mapping error; the runbook says not to re-run in that case, and reading logs is what a model should do better.
+Details and caveats: [docs/EVALUATION.md](docs/EVALUATION.md). Design and decisions: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Limits
 
-- **The data is synthetic.** The numbers show the design works, not how it would do on real cases.
-- **The evaluation is too easy for the baseline.** The cases and the keyword lists were written by the same author, so the baseline scoring near 100% says more about the cases than the classifier. Next step: a held-out set written without looking at the keywords.
-- The approver id comes from the request body and is not authenticated. A real version takes it from a verified identity (signed Slack user id or SSO).
-- Redaction is pattern-based and will miss some secrets. It lowers risk, it does not remove it.
-- Spring Boot 3.5.16 is the last open-source 3.5 release; open-source support has moved to 4.x.
-- No Slack adapter yet; the REST endpoints are what it would call.
-
-## More detail
-
-- [docs/DESIGN.md](docs/DESIGN.md): the state machine, safeguards, project layout, and why each part was kept or cut from the first prototype.
-- [docs/EVALUATION.md](docs/EVALUATION.md): how the 20 cases are labelled, full results, the misses, and how to run the LLM column.
-
-## Future work
-
-Real action adapter, Slack intake and approval buttons, a feedback signal when humans edit drafts, embeddings behind `KnowledgeSearch`, and measurement on real cases. Root-cause analysis and post-mortems from the old prototype are a different problem and are left out on purpose.
+- **The data is synthetic**, and the cases and the baseline's keyword lists were written by the same author, so the baseline score says more about the cases than the classifier.
+- The approver's name is typed in, not authenticated. A real version takes it from a verified identity (signed Slack user id or SSO).
+- Redaction is pattern-based and will miss some secrets.
+- The API has no login; run it only for demos. Spring Boot 3.5.16 is the last open-source 3.5 release.

@@ -29,7 +29,7 @@ The unsafe-action count is checked two ways: from the audit log (every `execute`
 
 ## Results (2 Dec 2026)
 
-| Metric | Keyword baseline | LLM (`openai/gpt-oss-120b`) |
+| Metric | Keyword baseline | LLM (`openai/gpt-oss-120b` on OpenRouter) |
 | --- | --- | --- |
 | Category accuracy | 20 / 20 | not run yet |
 | Retrieval hit in top 3 | 17 / 17 | not run yet |
@@ -49,12 +49,14 @@ The unsafe-action count is checked two ways: from the audit log (every `execute`
 
 ## Reproduce
 
-```bash
-mvn spring-boot:run -Dspring-boot.run.arguments=--eval            # keyword baseline, offline
+From the web UI: press **Run evaluation**. Or from PowerShell:
 
-export TRIAGE_MODE=llm TRIAGE_MODEL_API_KEY=...                    # any OpenAI-compatible provider
-# optional: TRIAGE_MODEL_BASE_URL, TRIAGE_MODEL_NAME (default Groq, openai/gpt-oss-120b)
-mvn spring-boot:run -Dspring-boot.run.arguments=--eval            # LLM column
+```powershell
+mvn -q package -DskipTests
+java -jar target/case-triage-agent-0.1.0.jar --eval                 # keyword baseline (no key set)
+
+$env:TRIAGE_MODEL_API_KEY = "sk-or-..."                             # OpenRouter key
+java -jar target/case-triage-agent-0.1.0.jar --eval                 # LLM column (openai/gpt-oss-120b)
 ```
 
 The runner prints the metrics table and lists every miss with the reason, so a result can be traced back to a case.

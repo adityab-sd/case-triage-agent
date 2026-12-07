@@ -1,11 +1,15 @@
 package io.github.adityabsd.casetriage.app;
 
 import io.github.adityabsd.casetriage.domain.SupportCase;
+import io.github.adityabsd.casetriage.eval.EvalRunner;
+import io.github.adityabsd.casetriage.model.TriageModel;
 import io.github.adityabsd.casetriage.store.AuditEntry;
 import io.github.adityabsd.casetriage.workflow.CaseRecord;
 import io.github.adityabsd.casetriage.workflow.TriageWorkflow;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -16,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Intake and approval over HTTP. A Slack adapter would call the same endpoints.
+ * Intake, approval and audit over HTTP, used by the web UI. A Slack adapter would call the same endpoints.
  *
  * <p>Prototype limit: the approver id comes from the request body and is not authenticated.
  * A real version takes it from a verified identity (signed Slack user id or SSO).
@@ -29,14 +33,36 @@ public class TriageController {
     public record Decision(String approver, String reason) {}
 
     private final TriageWorkflow workflow;
+    private final TriageModel model;
+    private final TriageProperties props;
 
-    public TriageController(TriageWorkflow workflow) {
+    public TriageController(TriageWorkflow workflow, TriageModel model, TriageProperties props) {
         this.workflow = workflow;
+        this.model = model;
+        this.props = props;
+    }
+
+    /** What the UI shows in its header: which model is running and the safety settings. */
+    @GetMapping("/info")
+    public Map<String, Object> info() {
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("model", model.name());
+        info.put("mode", props.useLlm() ? "llm" : "baseline");
+        info.put("allowedActions", props.allowedActions());
+        info.put("minConfidence", props.minConfidence());
+        info.put("minRetrievalScore", props.minRetrievalScore());
+        return info;
     }
 
     @PostMapping("/cases")
     public CaseRecord submit(@RequestBody NewCase c) {
-        return workflow.start(new SupportCase(c.id(), c.subject(), c.body()));
+        String id = c.id() == null || c.id().isBlank()
+                ? "CASE-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase()
+                : c.id().trim();
+        if (id.length() > 64) {
+            throw new IllegalArgumentException("Case id must be 64 characters or fewer");
+        }
+        return workflow.start(new SupportCase(id, c.subject(), c.body()));
     }
 
     @GetMapping("/cases/{id}")
@@ -57,6 +83,12 @@ public class TriageController {
     @PostMapping("/cases/{id}/reject")
     public CaseRecord reject(@PathVariable String id, @RequestBody Decision d) {
         return workflow.reject(id, d.approver(), d.reason());
+    }
+
+    /** Runs the 20 labelled synthetic cases in memory (nothing is written to MySQL). Slow with a real model. */
+    @PostMapping("/eval")
+    public Map<String, Object> eval() {
+        return EvalRunner.run(model, EvalRunner.loadCases(), props.settings(), props.allowedActions()).summary();
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

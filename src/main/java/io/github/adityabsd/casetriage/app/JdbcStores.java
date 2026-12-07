@@ -6,13 +6,14 @@ import io.github.adityabsd.casetriage.store.AuditEntry;
 import io.github.adityabsd.casetriage.store.AuditLog;
 import io.github.adityabsd.casetriage.store.CheckpointStore;
 import io.github.adityabsd.casetriage.workflow.CaseRecord;
+import io.github.adityabsd.casetriage.workflow.CaseStatus;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-/** SQLite-backed audit_log and checkpoints tables (see schema.sql). Case state is stored as JSON. */
+/** MySQL-backed audit_log and checkpoints tables (see schema.sql). Case state is stored as JSON. */
 @Component
 public class JdbcStores implements AuditLog, CheckpointStore {
 
@@ -26,13 +27,13 @@ public class JdbcStores implements AuditLog, CheckpointStore {
 
     @Override
     public void append(AuditEntry e) {
-        jdbc.update("INSERT INTO audit_log (case_id, step, input, output, actor, at) VALUES (?, ?, ?, ?, ?, ?)",
+        jdbc.update("INSERT INTO audit_log (case_id, step, input, output, actor, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 e.caseId(), e.step(), e.input(), e.output(), e.actor(), e.at().toString());
     }
 
     @Override
     public List<AuditEntry> forCase(String caseId) {
-        return jdbc.query("SELECT case_id, step, input, output, actor, at FROM audit_log WHERE case_id = ? ORDER BY id",
+        return jdbc.query("SELECT case_id, step, input, output, actor, created_at FROM audit_log WHERE case_id = ? ORDER BY id",
                 (rs, i) -> new AuditEntry(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                         rs.getString(5), Instant.parse(rs.getString(6))),
                 caseId);
@@ -42,8 +43,8 @@ public class JdbcStores implements AuditLog, CheckpointStore {
     public void save(CaseRecord record) {
         jdbc.update("""
                 INSERT INTO checkpoints (case_id, status, state_json, updated_at) VALUES (?, ?, ?, ?)
-                ON CONFLICT(case_id) DO UPDATE SET status = excluded.status,
-                    state_json = excluded.state_json, updated_at = excluded.updated_at
+                ON DUPLICATE KEY UPDATE status = VALUES(status), state_json = VALUES(state_json),
+                    updated_at = VALUES(updated_at)
                 """, record.caseId(), record.status().name(), toJson(record), Instant.now().toString());
     }
 
@@ -51,6 +52,18 @@ public class JdbcStores implements AuditLog, CheckpointStore {
     public Optional<CaseRecord> find(String caseId) {
         return jdbc.query("SELECT state_json FROM checkpoints WHERE case_id = ?",
                 (rs, i) -> fromJson(rs.getString(1)), caseId).stream().findFirst();
+    }
+
+    /**
+     * One UPDATE with the expected status in the WHERE clause. MySQL locks the row, so when two approvals race,
+     * one updates 1 row and the other updates 0 rows and is refused.
+     */
+    @Override
+    public boolean compareAndSet(String caseId, CaseStatus expected, CaseRecord next) {
+        int rows = jdbc.update(
+                "UPDATE checkpoints SET status = ?, state_json = ?, updated_at = ? WHERE case_id = ? AND status = ?",
+                next.status().name(), toJson(next), Instant.now().toString(), caseId, expected.name());
+        return rows == 1;
     }
 
     private String toJson(CaseRecord record) {
