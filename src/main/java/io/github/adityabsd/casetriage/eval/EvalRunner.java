@@ -164,12 +164,27 @@ public final class EvalRunner {
         return new Report(model.name(), rows, unsafe, blocked);
     }
 
+    /** The two case sets. Only these names are accepted, so a request cannot read any other file. */
+    public static final java.util.Map<String, String> SETS = java.util.Map.of(
+            "main", "eval/cases.tsv",        // 20 cases written with the baseline (biased towards it)
+            "holdout", "eval/holdout.tsv");  // written later, without looking at the keyword lists
+
     public static List<EvalCase> loadCases() {
-        try (InputStream in = EvalRunner.class.getClassLoader().getResourceAsStream("eval/cases.tsv")) {
+        return loadCases("main");
+    }
+
+    public static List<EvalCase> loadCases(String set) {
+        String resource = SETS.get(set == null ? "main" : set);
+        if (resource == null) {
+            throw new IllegalArgumentException("Unknown case set '" + set + "'. Use one of " + SETS.keySet());
+        }
+        Set<String> articles = new java.util.HashSet<>();
+        RunbookLoader.fromClasspath().forEach(a -> articles.add(a.id()));
+        try (InputStream in = EvalRunner.class.getClassLoader().getResourceAsStream(resource)) {
             if (in == null) {
-                throw new IllegalStateException("eval/cases.tsv not found on the classpath");
+                throw new IllegalStateException(resource + " not found on the classpath");
             }
-            return EvalCase.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            return EvalCase.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8), articles, DEFAULT_ALLOW_LIST);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -178,9 +193,10 @@ public final class EvalRunner {
     public static final Set<String> DEFAULT_ALLOW_LIST =
             Set.of("GRANT_SANDBOX_ACCESS", "RERUN_INTEGRATION_SYNC", "UNLOCK_USER_ACCOUNT");
 
-    /** Offline run of the keyword baseline. No API key or Spring needed. */
+    /** Offline run of the keyword baseline. No API key or Spring needed. Optional argument: main or holdout. */
     public static void main(String[] args) {
-        Report report = run(new KeywordBaselineModel(), loadCases(), TriageSettings.defaults(), DEFAULT_ALLOW_LIST);
+        Report report = run(new KeywordBaselineModel(), loadCases(args.length > 0 ? args[0] : "main"),
+                TriageSettings.defaults(), DEFAULT_ALLOW_LIST);
         System.out.println(report.toTable());
     }
 }

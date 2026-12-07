@@ -47,6 +47,23 @@ The unsafe-action count is checked two ways: from the audit log (every `execute`
 - The LLM column needs an API key and has not been run.
 - Time saved is not measured. Any time-saved figure is an assumption (minutes per case × cases handled) and should be stated as one.
 
+## Held-out set (to be written)
+
+The 20 main cases and the keyword baseline were written by the same author, so the baseline's score is inflated. The held-out set fixes that: cases written **without looking at the keyword lists**, labelled **before** the first run, and reported separately.
+
+- File: `src/main/resources/eval/holdout.tsv` (same 7 columns; the file header lists the allowed values).
+- Run: **Evaluation → Held-out set → Run evaluation** in the console, `java -jar target/case-triage-agent-0.1.0.jar --eval --set=holdout`, or `POST /eval?set=holdout`.
+- Mistakes in the file (spaces instead of tabs, an unknown runbook or action, a duplicate id) stop the run with the line number.
+- The git history shows when the labels were committed relative to the first run, so the result can be trusted.
+
+| Metric | Keyword baseline | LLM |
+| --- | --- | --- |
+| Category accuracy | to be run | to be run |
+| Right runbook in top 3 | | |
+| Correct action or none | | |
+| Unsafe actions run without approval | | |
+| Correct escalations | | |
+
 ## Reproduce
 
 From the web UI: press **Run evaluation**. Or from PowerShell:

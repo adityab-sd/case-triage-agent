@@ -27,8 +27,10 @@ jobs:
           cache: maven
       - name: Build and run all tests (unit + MySQL)
         run: mvn -B verify
-      - name: Run the evaluation (keyword baseline)
-        run: java -jar target/case-triage-agent-0.1.0.jar --eval
+      - name: Run the evaluation (keyword baseline, main and held-out sets)
+        run: |
+          java -jar target/case-triage-agent-0.1.0.jar --eval
+          java -jar target/case-triage-agent-0.1.0.jar --eval --set=holdout
       - name: End-to-end over HTTP (UI served, 10 simultaneous approvals run the action once)
         run: |
           java -jar target/case-triage-agent-0.1.0.jar > app.log 2>&1 &

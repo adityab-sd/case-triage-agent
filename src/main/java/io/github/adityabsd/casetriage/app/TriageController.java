@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -85,10 +86,21 @@ public class TriageController {
         return workflow.reject(id, d.approver(), d.reason());
     }
 
-    /** Runs the 20 labelled synthetic cases in memory (nothing is written to MySQL). Slow with a real model. */
+    /**
+     * Runs a labelled case set in memory (nothing is written to MySQL). Slow with a real model.
+     * set=main (default, 20 cases) or set=holdout (cases written without looking at the keyword lists).
+     */
     @PostMapping("/eval")
-    public Map<String, Object> eval() {
-        return EvalRunner.run(model, EvalRunner.loadCases(), props.settings(), props.allowedActions()).summary();
+    public Map<String, Object> eval(@RequestParam(defaultValue = "main") String set) {
+        var cases = EvalRunner.loadCases(set);
+        if (cases.isEmpty()) {
+            throw new IllegalArgumentException("No cases in the '" + set + "' set yet. Add them to src/main/resources/"
+                    + EvalRunner.SETS.get(set) + " and restart.");
+        }
+        Map<String, Object> result = new LinkedHashMap<>(
+                EvalRunner.run(model, cases, props.settings(), props.allowedActions()).summary());
+        result.put("set", set);
+        return result;
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
