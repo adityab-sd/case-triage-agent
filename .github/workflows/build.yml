@@ -29,3 +29,20 @@ jobs:
         run: mvn -B verify
       - name: Run the evaluation (keyword baseline)
         run: java -jar target/case-triage-agent-0.1.0.jar --eval
+      - name: End-to-end over HTTP (UI served, 10 simultaneous approvals run the action once)
+        run: |
+          java -jar target/case-triage-agent-0.1.0.jar > app.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf localhost:8080/info && break; sleep 2; done
+          curl -sf localhost:8080/ | grep -q "Case Triage Agent"
+          ID=$(curl -sf -X POST localhost:8080/cases -H 'Content-Type: application/json' \
+            -d '{"subject":"Sandbox access","body":"Please grant me access to the sandbox for testing."}' | jq -r .caseId)
+          echo "case $ID"
+          for i in $(seq 1 10); do
+            curl -s -o /dev/null -w "%{http_code}\n" -X POST "localhost:8080/cases/$ID/approve" \
+              -H 'Content-Type: application/json' -d "{\"approver\":\"reviewer-$i\"}" &
+          done | sort | uniq -c | tee codes.txt
+          grep -Eq '^ *1 200$' codes.txt
+          grep -Eq '^ *9 409$' codes.txt
+          EXECUTED=$(curl -sf "localhost:8080/cases/$ID/audit" | jq '[.[] | select(.step == "execute")] | length')
+          echo "action ran $EXECUTED time(s)"
+          test "$EXECUTED" = "1"
