@@ -167,7 +167,7 @@ public final class EvalRunner {
     /** The two case sets. Only these names are accepted, so a request cannot read any other file. */
     public static final java.util.Map<String, String> SETS = java.util.Map.of(
             "main", "eval/cases.tsv",        // 20 cases written with the baseline (biased towards it)
-            "holdout", "eval/holdout.tsv");  // written later, without looking at the keyword lists
+            "holdout", "eval/holdout.tsv");  // written later in customers' own words, labelled before the first run
 
     public static List<EvalCase> loadCases() {
         return loadCases("main");
